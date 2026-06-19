@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT_DIR = Path(__file__).resolve().parents[1]
 TEST_CASES_PATH = ROOT_DIR / "data" / "test_cases.csv"
 OUTPUT_DIR = ROOT_DIR / "data" / "synthetic_labels"
+LOGO_PATH = ROOT_DIR / "assets" / "pustira-logo.png"
 
 
 def main() -> None:
@@ -37,8 +38,10 @@ def create_label(case: dict[str, str]) -> None:
         "BLOCK": "#8c1d18",
     }.get(case["expected_decision"], "#5f6368")
 
-    draw.rectangle((0, 0, 1000, 96), fill="#25312d")
-    draw.text((32, 24), "Varenya Demo Label", fill="white", font=font_large)
+    draw.rectangle((0, 0, 1000, 96), fill="#102414")
+    _paste_logo(image, (26, 13, 92, 83))
+    draw.text((118, 16), "Varenya", fill="white", font=font_large)
+    draw.text((120, 61), "by Pustira", fill="#f6b700", font=font_small)
     draw.rounded_rectangle((760, 22, 950, 74), radius=8, fill=decision_color)
     draw.text((780, 34), case["expected_decision"], fill="white", font=font_small)
 
@@ -88,6 +91,18 @@ def _draw_faux_code(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int]) -
                 x = x1 + col * cell
                 y = y1 + row * cell
                 draw.rectangle((x, y, x + cell - 2, y + cell - 2), fill="#111111")
+
+
+def _paste_logo(image: Image.Image, box: tuple[int, int, int, int]) -> None:
+    if not LOGO_PATH.exists():
+        return
+    logo = Image.open(LOGO_PATH).convert("RGBA")
+    width = box[2] - box[0]
+    height = box[3] - box[1]
+    logo.thumbnail((width, height))
+    x = box[0] + (width - logo.width) // 2
+    y = box[1] + (height - logo.height) // 2
+    image.paste(logo, (x, y), logo)
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:

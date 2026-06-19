@@ -5,6 +5,12 @@ import pandas as pd
 import streamlit as st
 
 from modules.audit_logger import fetch_scans, init_db, summary_metrics
+from modules.branding import (
+    LOGO_PATH,
+    inject_brand_styles,
+    page_title,
+    render_sidebar_brand,
+)
 
 
 DECISION_ORDER = ["ACCEPT", "QUARANTINE", "SUPERVISOR REVIEW", "BLOCK", "REJECT"]
@@ -24,9 +30,12 @@ RISK_COLORS = {
 
 
 def main() -> None:
-    st.set_page_config(page_title="Dashboard", layout="wide")
+    st.set_page_config(page_title=page_title("Dashboard"), page_icon=str(LOGO_PATH), layout="wide")
     init_db()
+    inject_brand_styles()
+    render_sidebar_brand()
     st.title("Dashboard")
+    st.caption("Operational analytics for expiry validation, exceptions, and evidence quality.")
 
     metrics = summary_metrics()
     scans = fetch_scans(limit=1000)

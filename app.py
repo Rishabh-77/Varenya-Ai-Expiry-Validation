@@ -8,6 +8,12 @@ import pandas as pd
 import streamlit as st
 
 from modules.audit_logger import fetch_scans, init_db, summary_metrics
+from modules.branding import (
+    LOGO_PATH,
+    inject_brand_styles,
+    page_title,
+    render_sidebar_brand,
+)
 
 
 ROOT_DIR = Path(__file__).resolve().parent
@@ -15,13 +21,16 @@ ROOT_DIR = Path(__file__).resolve().parent
 
 def main() -> None:
     st.set_page_config(
-        page_title="Varenya",
+        page_title=page_title(),
+        page_icon=str(LOGO_PATH),
         layout="wide",
         initial_sidebar_state="expanded",
     )
     init_db()
+    inject_brand_styles()
+    render_sidebar_brand()
 
-    st.title("Varenya")
+    st.title("Operations Overview")
     st.caption("Machine-verified inwarding control layer for expiry and batch validation.")
 
     metrics = summary_metrics()

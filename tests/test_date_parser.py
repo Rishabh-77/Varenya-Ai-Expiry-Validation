@@ -68,7 +68,7 @@ class DateParserTests(unittest.TestCase):
     def test_digital_link_url_path_is_not_date_candidate(self) -> None:
         lines = [
             "GS1 Digital Link:",
-            "https://id.expiryguard.ai/01/09501101530003/10/BATCHA123?17=260930",
+            "https://id.varenya.example/01/09501101530003/10/BATCHA123?17=260930",
             "EXP Date AI(17):",
             "30/09/2026",
         ]

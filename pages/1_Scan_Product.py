@@ -5,6 +5,12 @@ from typing import Any
 
 import streamlit as st
 
+from modules.branding import (
+    LOGO_PATH,
+    inject_brand_styles,
+    page_title,
+    render_sidebar_brand,
+)
 from modules.pipeline import process_scan
 from modules.sku_lookup import DEFAULT_SKU_MASTER, load_sku_master
 
@@ -23,8 +29,11 @@ DECISION_COLORS = {
 
 
 def main() -> None:
-    st.set_page_config(page_title="Scan Product", layout="wide")
+    st.set_page_config(page_title=page_title("Scan Product"), page_icon=str(LOGO_PATH), layout="wide")
+    inject_brand_styles()
+    render_sidebar_brand()
     st.title("Scan Product")
+    st.caption("Upload product or carton evidence for OCR, barcode, and expiry validation.")
 
     load_sku_master(DEFAULT_SKU_MASTER)
 

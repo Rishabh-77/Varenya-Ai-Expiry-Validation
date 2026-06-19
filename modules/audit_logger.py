@@ -3,11 +3,11 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .sku_lookup import DEFAULT_SKU_MASTER, load_sku_master
+from .sku_lookup import DEFAULT_SKU_MASTER, find_sku, load_sku_master, normalize_gtin
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -61,6 +61,10 @@ def init_db(db_path: str | Path | None = None) -> Path:
                 supervisor_action TEXT,
                 supervisor_reason TEXT,
                 reviewed_at TEXT,
+                manual_correction_json TEXT,
+                manual_corrected_by TEXT,
+                manual_correction_reason TEXT,
+                manual_corrected_at TEXT,
                 extraction_json TEXT
             )
             """
@@ -73,6 +77,10 @@ def init_db(db_path: str | Path | None = None) -> Path:
         _ensure_column(conn, "scans", "supervisor_action", "TEXT")
         _ensure_column(conn, "scans", "supervisor_reason", "TEXT")
         _ensure_column(conn, "scans", "reviewed_at", "TEXT")
+        _ensure_column(conn, "scans", "manual_correction_json", "TEXT")
+        _ensure_column(conn, "scans", "manual_corrected_by", "TEXT")
+        _ensure_column(conn, "scans", "manual_correction_reason", "TEXT")
+        _ensure_column(conn, "scans", "manual_corrected_at", "TEXT")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS audit_events (
@@ -220,6 +228,70 @@ def fetch_audit_events(scan_id: str, db_path: str | Path | None = None) -> list[
     return [dict(row) for row in rows]
 
 
+def apply_supervisor_correction(
+    scan_id: str,
+    supervisor_id: str,
+    corrections: dict[str, Any],
+    reason: str,
+    db_path: str | Path | None = None,
+) -> None:
+    supervisor_id = supervisor_id.strip()
+    reason = reason.strip()
+    if not supervisor_id:
+        raise ValueError("Supervisor ID is required.")
+    if not reason:
+        raise ValueError("Correction reason is required.")
+
+    normalized = _normalize_supervisor_corrections(corrections)
+    if not normalized:
+        raise ValueError("Enter at least one correction before saving.")
+
+    path = init_db(db_path)
+    existing = fetch_scan(scan_id, path)
+    if not existing:
+        raise ValueError(f"Scan not found: {scan_id}")
+    if existing.get("review_status") != "Pending":
+        raise ValueError("Only pending review cases can be corrected.")
+
+    corrected_at = datetime.now(timezone.utc).isoformat()
+    row_updates = _build_correction_row_updates(existing, normalized)
+    extraction_json = _apply_correction_to_extraction_json(
+        existing.get("extraction_json"),
+        normalized,
+        row_updates,
+        supervisor_id,
+        reason,
+        corrected_at,
+    )
+    row_updates.update(
+        {
+            "manual_entry_status": "LOCKED_SUPERVISOR_CORRECTED",
+            "extraction_source": "SUPERVISOR_CORRECTION",
+            "manual_correction_json": json.dumps(normalized, sort_keys=True),
+            "manual_corrected_by": supervisor_id,
+            "manual_correction_reason": reason,
+            "manual_corrected_at": corrected_at,
+            "extraction_json": json.dumps(extraction_json, sort_keys=True),
+        }
+    )
+
+    assignments = ", ".join(f"{column} = ?" for column in row_updates)
+    values = list(row_updates.values()) + [scan_id]
+    event_text = (
+        f"Supervisor corrected {', '.join(sorted(normalized.keys()))}: {reason}"
+    )
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute(f"UPDATE scans SET {assignments} WHERE scan_id = ?", values)
+        conn.execute(
+            """
+            INSERT INTO audit_events (scan_id, event_type, event_text, timestamp)
+            VALUES (?, ?, ?, ?)
+            """,
+            (scan_id, "SUPERVISOR_CORRECTION", event_text, corrected_at),
+        )
+        conn.commit()
+
+
 def update_supervisor_review(
     scan_id: str,
     action: str,
@@ -231,6 +303,12 @@ def update_supervisor_review(
         raise ValueError("Unsupported supervisor action.")
 
     path = init_db(db_path)
+    existing = fetch_scan(scan_id, path)
+    if not existing:
+        raise ValueError(f"Scan not found: {scan_id}")
+    if action == "APPROVE_INWARD" and not existing.get("parsed_expiry"):
+        raise ValueError("Expiry must be confirmed before approving inwarding.")
+
     reviewed_at = datetime.now(timezone.utc).isoformat()
     review_status = "Approved" if action == "APPROVE_INWARD" else "Rejected"
     decision = "ACCEPT" if action == "APPROVE_INWARD" else "REJECT"
@@ -283,6 +361,146 @@ def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition
     columns = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
     if column not in columns:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def _normalize_supervisor_corrections(corrections: dict[str, Any]) -> dict[str, Any]:
+    normalized: dict[str, Any] = {}
+
+    expiry_date = str(corrections.get("expiry_date") or "").strip()
+    if expiry_date:
+        normalized["expiry_date"] = _parse_iso_date(expiry_date).isoformat()
+
+    mfg_date = str(corrections.get("mfg_date") or "").strip()
+    if mfg_date:
+        normalized["mfg_date"] = _parse_iso_date(mfg_date).isoformat()
+
+    batch = str(corrections.get("batch") or "").strip()
+    if batch:
+        normalized["batch"] = batch
+
+    gtin = normalize_gtin(corrections.get("gtin"))
+    if gtin:
+        normalized["gtin"] = gtin
+
+    sku_name = str(corrections.get("sku_name") or "").strip()
+    if sku_name:
+        normalized["sku_name"] = sku_name
+
+    category = str(corrections.get("category") or "").strip()
+    if category:
+        normalized["category"] = category
+
+    threshold = corrections.get("min_shelf_life_days")
+    if threshold not in {None, ""}:
+        try:
+            threshold_int = int(threshold)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Minimum shelf-life days must be a number.") from exc
+        if threshold_int < 0:
+            raise ValueError("Minimum shelf-life days cannot be negative.")
+        normalized["min_shelf_life_days"] = threshold_int
+
+    return normalized
+
+
+def _build_correction_row_updates(
+    existing: dict[str, Any], normalized: dict[str, Any]
+) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
+    if "expiry_date" in normalized:
+        updates["parsed_expiry"] = normalized["expiry_date"]
+        updates["remaining_shelf_life_days"] = _remaining_days(normalized["expiry_date"])
+    if "mfg_date" in normalized:
+        updates["parsed_mfg_date"] = normalized["mfg_date"]
+    if "batch" in normalized:
+        updates["parsed_batch"] = normalized["batch"]
+    if "gtin" in normalized:
+        updates["gtin"] = normalized["gtin"]
+
+    sku = find_sku(updates.get("gtin") or existing.get("gtin"))
+    if sku:
+        updates["sku_name"] = sku["sku_name"]
+        updates["category"] = sku["category"]
+        updates["min_shelf_life_days"] = sku["min_shelf_life_days"]
+    else:
+        if "sku_name" in normalized:
+            updates["sku_name"] = normalized["sku_name"]
+        if "category" in normalized:
+            updates["category"] = normalized["category"]
+        if "min_shelf_life_days" in normalized:
+            updates["min_shelf_life_days"] = normalized["min_shelf_life_days"]
+
+    return updates
+
+
+def _apply_correction_to_extraction_json(
+    raw_extraction_json: str | None,
+    normalized: dict[str, Any],
+    row_updates: dict[str, Any],
+    supervisor_id: str,
+    reason: str,
+    corrected_at: str,
+) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw_extraction_json or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+
+    extracted = payload.setdefault("extracted", {})
+    parsed = payload.setdefault("parsed", {})
+    validation = payload.setdefault("validation", {})
+
+    if "gtin" in row_updates:
+        extracted["gtin"] = row_updates["gtin"]
+    if "parsed_expiry" in row_updates:
+        extracted["expiry_date"] = row_updates["parsed_expiry"]
+        extracted["final_expiry"] = row_updates["parsed_expiry"]
+        extracted["date_source"] = "supervisor_manual_correction"
+        parsed["expiry_date"] = row_updates["parsed_expiry"]
+        parsed["date_source"] = "supervisor_manual_correction"
+        validation["remaining_shelf_life_days"] = row_updates.get(
+            "remaining_shelf_life_days"
+        )
+    if "parsed_mfg_date" in row_updates:
+        extracted["mfg_date"] = row_updates["parsed_mfg_date"]
+        parsed["mfg_date"] = row_updates["parsed_mfg_date"]
+    if "parsed_batch" in row_updates:
+        extracted["batch"] = row_updates["parsed_batch"]
+        parsed["batch"] = row_updates["parsed_batch"]
+
+    if any(key in row_updates for key in {"sku_name", "category", "min_shelf_life_days"}):
+        payload["sku"] = {
+            "gtin": row_updates.get("gtin") or extracted.get("gtin"),
+            "sku_name": row_updates.get("sku_name"),
+            "category": row_updates.get("category"),
+            "min_shelf_life_days": row_updates.get("min_shelf_life_days"),
+        }
+
+    extracted["source"] = "SUPERVISOR_CORRECTION"
+    extracted["extraction_source"] = "SUPERVISOR_CORRECTION"
+    extracted["manual_entry_locked"] = True
+    extracted["manual_entry_status"] = "LOCKED_SUPERVISOR_CORRECTED"
+    extracted["supervisor_review_required"] = True
+    extracted["supervisor_correction_applied"] = True
+
+    payload["supervisor_correction"] = {
+        "corrected_by": supervisor_id,
+        "corrected_at": corrected_at,
+        "reason": reason,
+        "fields": normalized,
+    }
+    return payload
+
+
+def _parse_iso_date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("Expiry date must use YYYY-MM-DD format.") from exc
+
+
+def _remaining_days(expiry_date: str) -> int:
+    return (_parse_iso_date(expiry_date) - datetime.now(timezone.utc).date()).days
 
 
 def _default_review_status(decision: str | None) -> str:

@@ -1,6 +1,6 @@
-# Varenya
+# Varenya by Pustira
 
-AI-powered expiry detection and inwarding validation POC for dark stores and mother hubs.
+AI-powered expiry detection and inwarding validation POC by Pustira Marketing LLP for dark stores and mother hubs.
 
 The app accepts a product/package photo, extracts expiry evidence from OCR and barcode/GS1-style payloads, validates it against SKU-level shelf-life rules, and stores an image-backed audit trail.
 
