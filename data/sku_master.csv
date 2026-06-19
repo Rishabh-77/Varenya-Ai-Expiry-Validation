@@ -1,0 +1,8 @@
+gtin,sku_name,category,min_shelf_life_days,barcode_type,pack_level,units_per_case,parent_gtin
+09501101530003,Chocolate Milkshake,Dairy Beverage,30,GS1,item,1,
+18901234567897,Chocolate Milkshake 200ml Case,Dairy Beverage,30,ITF_14,case,24,09501101530003
+8901234567890,Chips Pack,Packaged Snack,90,EAN_13,item,1,
+8901111222333,Bread Loaf,Bakery,5,EAN_13,item,1,
+8909999888777,Eggs Pack,Perishable,10,EAN_13,item,1,
+8905555666777,Ready-to-Eat Meal,RTE,3,EAN_13,item,1,
+8907777666555,Frozen Snack,Frozen,60,EAN_13,item,1,

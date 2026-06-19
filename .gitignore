@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.paddlex_cache/
+database/*.db
+outputs/uploads/*
+outputs/processed_images/*
+outputs/reports/*
+!outputs/uploads/.gitkeep
+!outputs/processed_images/.gitkeep
+!outputs/reports/.gitkeep
