@@ -6,35 +6,8 @@ Varenya is a proof-of-concept inwarding control layer for dark stores and mother
 
 ## Demo
 
-Add the product demo GIF here before submission:
+<img width="320" height="184" alt="Varenya_Scan_Product_Final" src="https://github.com/user-attachments/assets/d6540e36-9a6f-4325-9bea-441ed687a9fe" />
 
-```md
-![Varenya Demo](assets/demo.gif)
-```
-
-<!-- Replace this block with the final demo GIF or hosted GIF URL. -->
-
-## Recommended GitHub Repository
-
-**Repository name**
-
-```text
-varenya-ai-expiry-validation
-```
-
-Alternative names:
-
-```text
-varenya-inwarding-ai
-pustira-varenya-expiryguard
-varenya-food-safety-ai
-```
-
-**GitHub description**
-
-```text
-AI-powered expiry detection and inwarding validation system for food safety across dark stores and mother hubs.
-```
 
 ## Problem
 
