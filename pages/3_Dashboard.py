@@ -46,12 +46,14 @@ def main() -> None:
     df = prepare_scan_frame(scans)
     render_kpis(metrics, df)
 
-    overview_tab, exception_tab, evidence_tab, log_tab = st.tabs(
-        ["Overview", "Exceptions", "Evidence Quality", "Scan Log"]
+    overview_tab, operator_tab, exception_tab, evidence_tab, log_tab = st.tabs(
+        ["Overview", "Operator Activity", "Exceptions", "Evidence Quality", "Scan Log"]
     )
 
     with overview_tab:
         render_overview(df)
+    with operator_tab:
+        render_operator_activity(df)
     with exception_tab:
         render_exceptions(df)
     with evidence_tab:
@@ -92,7 +94,10 @@ def render_kpis(metrics: dict, df: pd.DataFrame) -> None:
         "Avg remaining shelf life",
         "N/A" if avg_remaining is None else f"{avg_remaining:.0f} days",
     )
-    second[3].metric("Known SKU scans", int(df["sku_name"].ne("Unknown SKU").sum()) if not df.empty else 0)
+    known_sku_scans = 0
+    if not df.empty and "sku_name" in df:
+        known_sku_scans = int(df["sku_name"].ne("Unknown SKU").sum())
+    second[3].metric("Known SKU scans", known_sku_scans)
 
 
 def render_overview(df: pd.DataFrame) -> None:
@@ -118,6 +123,93 @@ def render_overview(df: pd.DataFrame) -> None:
     with right:
         st.subheader("Top Categories")
         st.altair_chart(category_chart(df), use_container_width=True)
+
+
+def render_operator_activity(df: pd.DataFrame) -> None:
+    st.subheader("Operator Daily Scans")
+    if df.empty:
+        st.info("No scan history yet.")
+        return
+
+    dated = df.dropna(subset=["scan_day"]).copy()
+    if dated.empty:
+        st.info("No dated scan records available.")
+        return
+
+    available_dates = sorted(dated["scan_day"].unique(), reverse=True)
+    default_date = available_dates[0]
+    selected_date = st.date_input(
+        "Scan date",
+        value=default_date,
+        min_value=min(available_dates),
+        max_value=max(available_dates),
+    )
+
+    day_df = dated[dated["scan_day"] == selected_date].copy()
+    operators = sorted(day_df["operator_id"].dropna().unique())
+    operator_options = ["All operators"] + operators
+    selected_operator = st.selectbox("Operator", operator_options)
+    if selected_operator != "All operators":
+        operator_df = day_df[day_df["operator_id"] == selected_operator].copy()
+    else:
+        operator_df = day_df
+
+    metric_cols = st.columns(5)
+    metric_cols[0].metric("Scans on selected day", len(day_df))
+    metric_cols[1].metric("Selected operator scans", len(operator_df))
+    metric_cols[2].metric("Operators active", len(operators))
+    metric_cols[3].metric("Accepted", int(operator_df["decision"].eq("ACCEPT").sum()))
+    metric_cols[4].metric("Exceptions", int(operator_df["decision"].ne("ACCEPT").sum()))
+
+    left, right = st.columns([1, 1.2], gap="large")
+    with left:
+        st.subheader("Scans by Operator")
+        st.altair_chart(operator_daily_count_chart(day_df), use_container_width=True)
+    with right:
+        st.subheader("Decision Mix")
+        if operator_df.empty:
+            st.info("No scans for this operator/date selection.")
+        else:
+            st.altair_chart(operator_decision_chart(operator_df), use_container_width=True)
+
+    st.subheader("Scans for Selected Operator and Date")
+    if operator_df.empty:
+        st.info("No scans for this operator/date selection.")
+        return
+
+    display_cols = [
+        "display_timestamp",
+        "operator_id",
+        "scan_id",
+        "decision",
+        "risk_level",
+        "barcode_type",
+        "gtin",
+        "sku_name",
+        "parsed_expiry",
+        "review_status",
+        "reason",
+    ]
+    st.dataframe(
+        operator_df[display_cols].rename(
+            columns={
+                "display_timestamp": "Time",
+                "operator_id": "Operator",
+                "scan_id": "Scan ID",
+                "decision": "Decision",
+                "risk_level": "Risk",
+                "barcode_type": "Barcode",
+                "gtin": "GTIN",
+                "sku_name": "SKU",
+                "parsed_expiry": "Expiry",
+                "review_status": "Review",
+                "reason": "Reason",
+            }
+        ),
+        hide_index=True,
+        use_container_width=True,
+        height=360,
+    )
 
 
 def render_exceptions(df: pd.DataFrame) -> None:
@@ -237,6 +329,7 @@ def prepare_scan_frame(scans: list[dict]) -> pd.DataFrame:
     df["timestamp_utc"] = pd.to_datetime(df["timestamp"], errors="coerce", utc=True)
     df["timestamp_local"] = df["timestamp_utc"].dt.tz_convert("Asia/Kolkata")
     df["display_timestamp"] = df["timestamp_local"].dt.strftime("%d %b %Y, %H:%M")
+    df["scan_day"] = df["timestamp_local"].dt.date
     df["scan_date"] = df["timestamp_local"].dt.strftime("%d %b")
     df["scan_hour"] = df["timestamp_local"].dt.strftime("%d %b %H:00")
     df["decision"] = df["decision"].fillna("UNKNOWN")
@@ -244,6 +337,7 @@ def prepare_scan_frame(scans: list[dict]) -> pd.DataFrame:
     df["barcode_type"] = df["barcode_type"].fillna("NONE")
     df["extraction_source"] = df["extraction_source"].fillna("UNKNOWN")
     df["review_status"] = df["review_status"].fillna("Unknown")
+    df["operator_id"] = df["operator_id"].fillna("Unknown operator")
     df["sku_name"] = df["sku_name"].fillna("Unknown SKU")
     df["category"] = df["category"].fillna("Unknown")
     df["reason"] = df["reason"].fillna("No reason recorded")
@@ -419,6 +513,34 @@ def ocr_by_decision_chart(df: pd.DataFrame) -> alt.Chart:
             tooltip=[
                 alt.Tooltip("decision:N", title="Decision"),
                 alt.Tooltip("ocr_confidence:Q", title="OCR confidence", format=".2f"),
+            ],
+        )
+        .properties(height=280)
+    )
+
+
+def operator_daily_count_chart(day_df: pd.DataFrame) -> alt.Chart:
+    counts = (
+        day_df.groupby("operator_id", dropna=False)
+        .size()
+        .reset_index(name="count")
+        .sort_values("count", ascending=False)
+    )
+    return horizontal_bar(counts, "operator_id", "Scans", "#0f766e", height=280)
+
+
+def operator_decision_chart(operator_df: pd.DataFrame) -> alt.Chart:
+    chart_df = count_with_percent(operator_df, "decision", DECISION_ORDER)
+    return (
+        alt.Chart(chart_df)
+        .mark_arc(innerRadius=56, outerRadius=100)
+        .encode(
+            theta=alt.Theta("count:Q"),
+            color=decision_color("decision:N"),
+            tooltip=[
+                alt.Tooltip("decision:N", title="Decision"),
+                alt.Tooltip("count:Q", title="Scans"),
+                alt.Tooltip("percent:Q", title="Share", format=".1%"),
             ],
         )
         .properties(height=280)
